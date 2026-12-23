@@ -64,3 +64,8 @@ app.use((err, req, res, next) => {
   console.error(err);
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
+
+// The Express app is a (req, res) handler, so it works directly as a Vercel
+// serverless function entrypoint as well. Exporting it as default keeps this
+// module valid whether Vercel invokes it or api/index.js.
+export default app;
