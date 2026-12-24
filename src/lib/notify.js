@@ -1,19 +1,37 @@
-// WhatsApp messages sent through Samvaadik when someone submits the join form:
-// one to the customer and one to each admin number in ADMIN_MOBILE.
+// WhatsApp messages sent through Samvaadik. Customers get theirs on their registered mobile;
+// every admin message goes to the number set under Rate & UPI in the staff area.
+//
+// The notify functions never throw: the record is already saved by then, so a WhatsApp problem is
+// only logged. Await them before answering the request, because Vercel can pause the function after that.
 import { config } from "../config.js";
+import { niceDate } from "./dates.js";
+import { getSettings } from "./db.js";
 
-const CUSTOMER_TEMPLATE =
-  process.env.SAMVAADIK_JOIN_CUSTOMER_TEMPLATE ||
-  "swarna_sanchay_join_customer";
-const ADMIN_TEMPLATE =
-  process.env.SAMVAADIK_JOIN_ADMIN_TEMPLATE || "swarna_sanchay_join_admin";
+const TEMPLATES = {
+  joinCustomer:
+    process.env.SAMVAADIK_JOIN_CUSTOMER_TEMPLATE ||
+    "swarna_sanchay_join_customer",
+  joinAdmin:
+    process.env.SAMVAADIK_JOIN_ADMIN_TEMPLATE || "swarna_sanchay_join_admin",
+  paymentCustomer:
+    process.env.SAMVAADIK_PAYMENT_CUSTOMER_TEMPLATE ||
+    "swarna_sanchay_payment_customer",
+  paymentAdmin:
+    process.env.SAMVAADIK_PAYMENT_ADMIN_TEMPLATE ||
+    "swarna_sanchay_payment_admin",
+};
 const LANGUAGE = process.env.SAMVAADIK_JOIN_LANGUAGE || "en_US";
 
-// 10-digit mobiles, comma separated
-const admins = (process.env.ADMIN_MOBILE || "")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const rupees = (n) =>
+  Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const now = () =>
+  new Date().toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+const paymentFor = (p) =>
+  p.kind === "inst" ? `Instalment ${p.month} of 10` : "Extra payment";
 
 // WhatsApp rejects values with line breaks, tabs or long runs of spaces
 const clean = (value) => String(value).replace(/\s+/g, " ").trim();
@@ -44,36 +62,61 @@ async function sendTemplate(mobile, template, values) {
     );
 }
 
-/**
- * Tells the customer and the admins that a join form was submitted.
- * Never throws: the form is already saved, so a WhatsApp problem is only logged.
- * Await it before answering the request, because Vercel can pause the function after that.
- */
+/** Use this for every message to the admin, so they all follow the number in the staff area. */
+async function toAdmin(template, values) {
+  try {
+    const { admin_mobile: number } = await getSettings();
+    if (number) await sendTemplate(number, template, values);
+    else
+      console.log(
+        `${template} not sent: no admin number is set in the staff area.`,
+      );
+  } catch (e) {
+    console.error(`${template} not sent:`, e.message);
+  }
+}
+
+/** Only customers who left the WhatsApp consent box ticked get messages. */
+async function toCustomer({ mobile, consent }, template, values) {
+  if (!consent) return;
+  try {
+    await sendTemplate(mobile, template, values);
+  } catch (e) {
+    console.error(`${template} not sent:`, e.message);
+  }
+}
+
+/** A customer submitted the join form. */
 export async function notifyJoin({ name, mobile, monthly, consent }) {
-  const amount = Number(monthly).toLocaleString("en-IN");
-  const time = new Date().toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-
-  const messages = admins.map((admin) => [
-    "admin",
-    admin,
-    ADMIN_TEMPLATE,
-    [name, mobile, amount, time],
+  await Promise.all([
+    toAdmin(TEMPLATES.joinAdmin, [name, mobile, rupees(monthly), now()]),
+    toCustomer({ mobile, consent }, TEMPLATES.joinCustomer, [
+      name,
+      rupees(monthly),
+    ]),
   ]);
-  if (!admins.length)
-    console.error("Join message to admin not sent: ADMIN_MOBILE is not set.");
-  // Only customers who left the WhatsApp consent box ticked
-  if (consent)
-    messages.push(["customer", mobile, CUSTOMER_TEMPLATE, [name, amount]]);
+}
 
-  await Promise.all(
-    messages.map(([who, ...message]) =>
-      sendTemplate(...message).catch((e) =>
-        console.error(`Join message to ${who} not sent:`, e.message),
-      ),
-    ),
-  );
+/** A customer submitted a payment that staff must verify. payment is { kind, month, amount, utr }. */
+export async function notifyPaymentSubmitted(member, payment) {
+  await toAdmin(TEMPLATES.paymentAdmin, [
+    member.name,
+    member.mobile,
+    paymentFor(payment),
+    rupees(payment.amount),
+    payment.utr,
+    now(),
+  ]);
+}
+
+/** Staff credited a payment. payment is { kind, month, amount, paid_on, grams, rate }. */
+export async function notifyPaymentCredited(member, payment) {
+  await toCustomer(member, TEMPLATES.paymentCustomer, [
+    member.name,
+    paymentFor(payment),
+    rupees(payment.amount),
+    niceDate(payment.paid_on),
+    payment.grams.toFixed(3),
+    rupees(payment.rate),
+  ]);
 }

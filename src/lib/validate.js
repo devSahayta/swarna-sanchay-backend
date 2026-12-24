@@ -208,3 +208,10 @@ export const settingsInput = z.object({
   ),
   payee: text().transform((v) => v || "Navratna Jewellers"),
 });
+// Blank turns the admin alerts off.
+export const adminMobileInput = z.object({
+  adminMobile: z.union(
+    [z.literal(""), mobile],
+    "Enter a valid 10-digit mobile number.",
+  ),
+});

@@ -14,7 +14,7 @@ import { db, getSettings, memberByMobile, paymentsOf } from "../lib/db.js";
 import { AppError, unwrap } from "../lib/errors.js";
 import { assertOwnUpload, receiveFile, saveUpload } from "../lib/files.js";
 import { sendOtp } from "../lib/samvaadik.js";
-import { notifyJoin } from "../lib/notify.js";
+import { notifyJoin, notifyPaymentSubmitted } from "../lib/notify.js";
 import { passbook } from "../lib/scheme.js";
 import * as v from "../lib/validate.js";
 
@@ -193,16 +193,22 @@ customer.post("/payments", requireCustomer, async (req, res) => {
       "shot",
       "Upload the screenshot again.",
     );
+  const payment = {
+    kind: d.kind,
+    month: d.kind === "inst" ? d.month : null,
+    amount: d.kind === "inst" ? m.monthly : d.amount, // the instalment amount is never taken from the browser
+    utr: d.utr,
+  };
   unwrap(
-    await db.from("payments").insert({
-      member_id: m.id,
-      kind: d.kind,
-      month: d.kind === "inst" ? d.month : null,
-      amount: d.kind === "inst" ? m.monthly : d.amount, // the instalment amount is never taken from the browser
-      utr: d.utr,
-      shot_upload: d.shot,
-      submitted: today(),
-    }),
+    await db
+      .from("payments")
+      .insert({
+        member_id: m.id,
+        ...payment,
+        shot_upload: d.shot,
+        submitted: today(),
+      }),
   );
+  await notifyPaymentSubmitted(m, payment);
   res.status(201).json({ submitted: true });
 });
