@@ -23,7 +23,7 @@ import {
   saveUpload,
   signedLink,
 } from "../lib/files.js";
-import { notifyPaymentCredited } from "../lib/notify.js";
+import { notifyMemberAdded, notifyPaymentCredited } from "../lib/notify.js";
 import { credit, passbook } from "../lib/scheme.js";
 import * as v from "../lib/validate.js";
 
@@ -283,6 +283,13 @@ staff.post("/members", async (req, res) => {
       .select("id")
       .single(),
   );
+  // Welcome the member on WhatsApp, same as the online join. Never throws.
+  await notifyMemberAdded({
+    name: d.name,
+    mobile: d.mobile,
+    monthly: d.monthly,
+    consent: d.consent,
+  });
   res.status(201).json({ id: row.id, acNo: d.acNo });
 });
 

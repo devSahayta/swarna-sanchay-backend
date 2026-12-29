@@ -97,6 +97,14 @@ export async function notifyJoin({ name, mobile, monthly, consent }) {
   ]);
 }
 
+/** Staff added a member directly: welcome the member, same as the join form (no admin copy). */
+export async function notifyMemberAdded({ name, mobile, monthly, consent }) {
+  await toCustomer({ mobile, consent }, TEMPLATES.joinCustomer, [
+    name,
+    rupees(monthly),
+  ]);
+}
+
 /** A customer submitted a payment that staff must verify. payment is { kind, month, amount, utr }. */
 export async function notifyPaymentSubmitted(member, payment) {
   await toAdmin(TEMPLATES.paymentAdmin, [
