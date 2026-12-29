@@ -78,8 +78,7 @@ const guardian = nominee.extend({
     .regex(/^[6-9]\d{9}$/, G),
 });
 
-export const enrolment = z
-  .object({
+const enrolmentShape = {
     name: required("Enter the subscriber’s full name."),
     dob: z
       .string("Enter a valid date of birth.")
@@ -125,8 +124,8 @@ export const enrolment = z
       40,
     ),
     consent: flag,
-  })
-  .superRefine((d, ctx) => {
+};
+const enrolmentChecks = (d, ctx) => {
     const fail = (message) => ctx.addIssue({ code: "custom", message });
     if (!d.corrSame && (!d.corrAddr || !/^\d{6}$/.test(d.corrPin)))
       fail("Enter the correspondence address and its 6-digit pincode.");
@@ -135,7 +134,22 @@ export const enrolment = z
       fail("Say which photo ID you are using.");
     if (d.monthly * 10 > 200000 && (!d.pan || !d.idType.startsWith("Aadhaar")))
       fail("Over ₹2 lakh in 10 months: PAN and Aadhaar are both mandatory.");
-  });
+};
+export const enrolment = z.object(enrolmentShape).superRefine(enrolmentChecks);
+// Staff add a member directly: no OTP, with the mobile, A/C No. and opening date.
+export const staffEnrolment = z
+  .object({
+    ...enrolmentShape,
+    mobile,
+    acNo: required("Give the member an A/C No.", 20).transform((v) =>
+      v.toUpperCase(),
+    ),
+    openDate: z
+      .string("Pick the opening date.")
+      .refine(isDate, "Pick the opening date."),
+  })
+  .superRefine(enrolmentChecks);
+export const staffUpload = z.object({ mobile });
 
 const money = (message) =>
   z

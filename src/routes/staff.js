@@ -8,9 +8,21 @@ import {
   requireStaff,
 } from "../lib/auth.js";
 import { ageOn, today } from "../lib/dates.js";
-import { db, fetchAll, getMember, getSettings, paymentsOf } from "../lib/db.js";
+import {
+  db,
+  fetchAll,
+  getMember,
+  getSettings,
+  memberByMobile,
+  paymentsOf,
+} from "../lib/db.js";
 import { AppError, unwrap } from "../lib/errors.js";
-import { signedLink } from "../lib/files.js";
+import {
+  assertOwnUpload,
+  receiveFile,
+  saveUpload,
+  signedLink,
+} from "../lib/files.js";
 import { notifyPaymentCredited } from "../lib/notify.js";
 import { credit, passbook } from "../lib/scheme.js";
 import * as v from "../lib/validate.js";
@@ -201,6 +213,77 @@ staff.get("/members/:id", async (req, res) => {
   const m = await getMember(byId(req));
   if (!m) throw new AppError("That member was not found.", 404);
   res.json({ member: kyc(m), book: passbook(m, await paymentsOf(m.id)) });
+});
+
+/** Next free A/C No., to pre-fill the add-member form. */
+staff.get("/next-ac", async (req, res) => {
+  res.json({ nextAc: unwrap(await db.rpc("next_ac_no")) });
+});
+
+/** Staff upload a member's ID or photo while adding them, tagged to that mobile. */
+staff.post("/uploads", receiveFile, async (req, res) => {
+  const { mobile } = v.parse(v.staffUpload, req.body);
+  const kind = req.body?.kind;
+  if (!["id", "photo"].includes(kind))
+    throw new AppError("Choose a file to upload.");
+  res.status(201).json(await saveUpload(mobile, kind, req.file));
+});
+
+/** Staff add a new member directly (no OTP), active straight away. */
+staff.post("/members", async (req, res) => {
+  const d = v.parse(v.staffEnrolment, req.body);
+  if (d.openDate > today())
+    throw new AppError("The opening date can’t be in the future.");
+  if (await memberByMobile(d.mobile))
+    throw new AppError("This mobile number is already a member.", 409);
+  await assertOwnUpload(
+    d.idUpload,
+    d.mobile,
+    "id",
+    "Upload a copy of the photo ID.",
+  );
+  await assertOwnUpload(
+    d.photoUpload,
+    d.mobile,
+    "photo",
+    "Upload a passport-size photo.",
+  );
+  const row = unwrap(
+    await db
+      .from("members")
+      .insert({
+        mobile: d.mobile,
+        name: d.name,
+        dob: d.dob,
+        phone: d.phone,
+        alt_phone: d.altPhone,
+        email: d.email,
+        pan: d.pan,
+        addr: d.addr,
+        state: d.state,
+        pin: d.pin,
+        corr_same: d.corrSame,
+        corr_addr: d.corrSame ? "" : d.corrAddr,
+        corr_state: d.corrSame ? "" : d.corrState,
+        corr_pin: d.corrSame ? "" : d.corrPin,
+        nominee: d.nominee,
+        guardian: d.guardian,
+        monthly: d.monthly,
+        id_type: d.idType,
+        id_other: d.idType === "Other" ? d.idOther : "",
+        id_upload: d.idUpload,
+        photo_upload: d.photoUpload,
+        consent: d.consent,
+        tc_version: d.tcVersion,
+        status: "active",
+        ac_no: d.acNo,
+        open_date: d.openDate,
+        ...reviewed(req),
+      })
+      .select("id")
+      .single(),
+  );
+  res.status(201).json({ id: row.id, acNo: d.acNo });
 });
 
 // Files uploaded by members and payments live in this storage bucket.
