@@ -1,6 +1,12 @@
+import crypto from "node:crypto";
 import { Router } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
-import { checkPassword, issueToken, requireStaff } from "../lib/auth.js";
+import {
+  checkPassword,
+  hashPassword,
+  issueToken,
+  requireStaff,
+} from "../lib/auth.js";
 import { ageOn, today } from "../lib/dates.js";
 import { db, fetchAll, getMember, getSettings, paymentsOf } from "../lib/db.js";
 import { AppError, unwrap } from "../lib/errors.js";
@@ -80,6 +86,11 @@ const reviewed = (req) => ({
   reviewed_at: new Date().toISOString(),
 });
 const byId = (req) => v.parse(v.uuid, req.params.id);
+const requireAdmin = (req) => {
+  if (req.staff.role !== "admin")
+    throw new AppError("Only an admin can do this.", 403);
+};
+const newPassword = () => crypto.randomBytes(9).toString("base64url");
 
 /** Header of the staff area: who is logged in, the rate, and the counts on the tabs. */
 staff.get("/summary", async (req, res) => {
@@ -190,6 +201,109 @@ staff.get("/members/:id", async (req, res) => {
   const m = await getMember(byId(req));
   if (!m) throw new AppError("That member was not found.", 404);
   res.json({ member: kyc(m), book: passbook(m, await paymentsOf(m.id)) });
+});
+
+// Files uploaded by members and payments live in this storage bucket.
+const BUCKET = "documents";
+
+/** Permanently removes a member with their payments and uploaded files. Admin only. */
+staff.delete("/members/:id", async (req, res) => {
+  requireAdmin(req);
+  const id = byId(req);
+  const m = await getMember(id);
+  if (!m) throw new AppError("That member was not found.", 404);
+  // One database function deletes the payments, the member and the upload rows
+  // together, and returns the storage paths so the files can be removed too.
+  const rows = unwrap(await db.rpc("delete_member", { p_member_id: id }));
+  const paths = (rows || []).map((r) => r.path).filter(Boolean);
+  if (paths.length) {
+    const { error } = await db.storage.from(BUCKET).remove(paths);
+    // The records are already gone; a failed file cleanup shouldn't fail the request.
+    if (error)
+      console.error("Member delete: storage cleanup failed:", error.message);
+  }
+  res.json({ ok: true });
+});
+
+/** The staff accounts, for an admin to manage. */
+staff.get("/staff", async (req, res) => {
+  requireAdmin(req);
+  const rows = await fetchAll(() =>
+    db
+      .from("staff")
+      .select("id, username, name, role, active, created_at")
+      .order("created_at")
+      .order("id"),
+  );
+  res.json(
+    rows.map((s) => ({
+      id: s.id,
+      username: s.username,
+      name: s.name,
+      role: s.role,
+      active: s.active,
+      created: s.created_at,
+      self: s.id === req.staff.id,
+    })),
+  );
+});
+
+/** Creates a staff account and returns a one-time password to hand over. Admin only. */
+staff.post("/staff", async (req, res) => {
+  requireAdmin(req);
+  const { username, name, role } = v.parse(v.newStaff, req.body);
+  const existing = unwrap(
+    await db.from("staff").select("id").eq("username", username).maybeSingle(),
+  );
+  if (existing) throw new AppError("That username is already taken.", 409);
+  const password = newPassword();
+  unwrap(
+    await db.from("staff").insert({
+      username,
+      name,
+      role,
+      active: true,
+      password_hash: await hashPassword(password),
+    }),
+  );
+  res.status(201).json({ username, password });
+});
+
+/** Switches a staff account on or off. Off logs them out at once. Admin only. */
+staff.post("/staff/:id/active", async (req, res) => {
+  requireAdmin(req);
+  const id = byId(req);
+  const { active } = v.parse(v.activeFlag, req.body);
+  if (id === req.staff.id && !active)
+    throw new AppError("You can’t switch off your own account.", 400);
+  const row = unwrap(
+    await db
+      .from("staff")
+      .update({ active })
+      .eq("id", id)
+      .select("id")
+      .maybeSingle(),
+  );
+  if (!row) throw new AppError("That staff member was not found.", 404);
+  res.json({ ok: true });
+});
+
+/** Sets a new one-time password for a staff account. Admin only. */
+staff.post("/staff/:id/password", async (req, res) => {
+  requireAdmin(req);
+  const id = byId(req);
+  const row = unwrap(
+    await db.from("staff").select("username").eq("id", id).maybeSingle(),
+  );
+  if (!row) throw new AppError("That staff member was not found.", 404);
+  const password = newPassword();
+  unwrap(
+    await db
+      .from("staff")
+      .update({ password_hash: await hashPassword(password) })
+      .eq("id", id),
+  );
+  res.json({ username: row.username, password });
 });
 
 /** Changes a record only while it is still pending, so two staff can't both decide it. */

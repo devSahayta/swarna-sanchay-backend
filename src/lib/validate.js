@@ -200,6 +200,20 @@ export const staffLogin = z.object({
     .min(1, "Enter your password.")
     .max(200, "Wrong username or password."),
 });
+export const newStaff = z.object({
+  username: required("Enter a username.", 50)
+    .transform((v) => v.toLowerCase())
+    .refine(
+      (v) => /^[a-z0-9._-]{3,50}$/.test(v),
+      "Username must be 3–50 characters: lowercase letters, numbers, dot, dash or underscore.",
+    ),
+  name: required("Enter the staff member’s name."),
+  role: z.enum(["staff", "admin"]).default("staff"),
+});
+export const activeFlag = z.object({
+  active: z.boolean("Choose whether the account is on or off."),
+});
+
 export const settingsInput = z.object({
   rate: money("Enter today’s board rate."),
   upi: text().refine(
