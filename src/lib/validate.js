@@ -132,8 +132,6 @@ const enrolmentChecks = (d, ctx) => {
     if (ageOn(d.dob) < 18 && !d.guardian) fail(G);
     if (d.idType === "Other" && !d.idOther)
       fail("Say which photo ID you are using.");
-    if (d.monthly * 10 > 200000 && (!d.pan || !d.idType.startsWith("Aadhaar")))
-      fail("Over ₹2 lakh in 10 months: PAN and Aadhaar are both mandatory.");
 };
 export const enrolment = z.object(enrolmentShape).superRefine(enrolmentChecks);
 // Staff add a member directly: no OTP, with the mobile, A/C No. and opening date.
